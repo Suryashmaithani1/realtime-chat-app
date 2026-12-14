@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pro Live Chat Rooms</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; background: #1e1e2f; color: white; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+        .app-container { display: flex; width: 750px; height: 500px; background: #2b2b40; border-radius: 12px; overflow: hidden; box-shadow: 0 8px 25px rgba(0,0,0,0.4); }
+        
+        /* Sidebar */
+        .sidebar { width: 220px; background: #202030; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; }
+        .room-btn { display: block; width: 100%; padding: 10px; margin-bottom: 8px; background: #32324a; color: white; border: none; border-radius: 6px; text-align: left; cursor: pointer; font-size: 14px; }
+        .room-btn.active { background: #5865f2; font-weight: bold; }
+        .users-list { list-style: none; padding: 0; font-size: 14px; color: #a3a3c2; max-height: 180px; overflow-y: auto; }
+        .users-list li { margin-bottom: 6px; }
+        .users-list li::before { content: "🟢 "; font-size: 10px; }
+
+        /* Chat Area */
+        .chat-main { flex: 1; display: flex; flex-direction: column; padding: 20px; }
+        .chat-header { border-bottom: 1px solid #3f3f5a; padding-bottom: 10px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+        #messages { flex: 1; overflow-y: auto; padding-right: 5px; }
+        .msg { margin-bottom: 10px; padding: 10px; background: #383852; border-radius: 8px; }
+        .sys-msg { text-align: center; font-size: 12px; color: #9999b3; margin: 8px 0; font-style: italic; }
+        #typingIndicator { height: 20px; font-size: 12px; color: #7289da; font-style: italic; margin-bottom: 5px; }
+        .input-area { display: flex; gap: 10px; }
+        input { flex: 1; padding: 12px; border: none; border-radius: 6px; background: #383852; color: white; outline: none; }
+        button.send-btn { padding: 12px 20px; background: #5865f2; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        
+        /* Join Overlay */
+        #joinOverlay { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex; justify-content: center; align-items: center; }
+        .join-box { background: #2b2b40; padding: 30px; border-radius: 10px; text-align: center; width: 300px; }
+        .join-box input { width: 90%; margin-bottom: 15px; }
+    </style>
+</head>
+<body>
+
+<div id="joinOverlay">
+    <div class="join-box">
+        <h3>Join Chat</h3>
+        <input type="text" id="usernameInput" placeholder="Apna naam daalo...">
+        <button class="send-btn" style="width: 100%;" onclick="enterChat()">Start Chatting</button>
+    </div>
+</div>
+
+<div class="app-container">
+    <div class="sidebar">
+        <div>
+            <h3>Rooms</h3>
+            <button class="room-btn active" onclick="switchRoom('general', this)"># general</button>
+            <button class="room-btn" onclick="switchRoom('gym', this)"># gym</button>
+            <button class="room-btn" onclick="switchRoom('coding', this)"># coding</button>
+        </div>
+        <div>
+            <h4>Online in Room</h4>
+            <ul class="users-list" id="usersList"></ul>
+        </div>
+    </div>
+
+    <div class="chat-main">
+        <div class="chat-header">
+            <h3 id="currentRoomTitle" style="margin: 0;"># general</h3>
+            <span id="displayUser" style="font-size: 13px; color: #a3a3c2;"></span>
+        </div>
+        <div id="messages"></div>
+        <div id="typingIndicator"></div>
+        <div class="input-area">
+            <input type="text" id="messageInput" placeholder="Type a message..." oninput="handleTyping()">
+            <button class="send-btn" onclick="sendMessage()">Send</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const socket = io();
+    let username = "";
+    let currentRoom = "general";
+    let typingTimeout;
+
+    function enterChat() {
+        username = document.getElementById('usernameInput').value.trim();
+        if (!username) return alert("Naam toh likh bhai!");
+        document.getElementById('joinOverlay').style.display = 'none';
+        document.getElementById('displayUser').innerText = `Logged in as: ${username}`;
+        socket.emit('join', { username: username, room: currentRoom });
+    }
+
+    function switchRoom(room, btn) {
+        if (room === currentRoom) return;
+        currentRoom = room;
+        document.getElementById('currentRoomTitle').innerText = `# ${room}`;
+        document.getElementById('messages').innerHTML = '';
+        document.getElementById('typingIndicator').innerText = '';
+        
+        document.querySelectorAll('.room-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        
+        socket.emit('join', { username: username, room: currentRoom });
+    }
+
+    function sendMessage() {
+        const input = document.getElementById('messageInput');
+        const text = input.value.trim();
+        if (text) {
+            socket.emit('send_message', { text: text });
+            socket.emit('typing', false);
+            input.value = "";
+        }
+    }
+
+    function handleTyping() {
+        socket.emit('typing', true);
+        clearTimeout(typingTimeout);
+        typingTimeout = setTimeout(() => {
+            socket.emit('typing', false);
+        }, 1500);
+    }
+
+    socket.on('load_history', (history) => {
+        const box = document.getElementById('messages');
+        box.innerHTML = '';
+        history.forEach(data => {
+            const div = document.createElement('div');
+            div.className = 'msg';
+            div.innerHTML = `<strong>${data.username}:</strong> ${data.text} <span style="font-size:11px; color:#a3a3c2; float:right;">${data.time}</span>`;
+            box.appendChild(div);
+        });
+        box.scrollTop = box.scrollHeight;
+    });
+
+    socket.on('receive_message', (data) => {
+        const div = document.createElement('div');
+        div.className = 'msg';
+        div.innerHTML = `<strong>${data.username}:</strong> ${data.text}`;
+        appendMessage(div);
+    });
+
+    socket.on('system_message', (data) => {
+        const div = document.createElement('div');
+        div.className = 'sys-msg';
+        div.innerText = data.text;
+        appendMessage(div);
+    });
+
+    socket.on('update_users', (users) => {
+        const list = document.getElementById('usersList');
+        list.innerHTML = users.map(u => `<li>${u}</li>`).join('');
+    });
+
+    socket.on('user_typing', (data) => {
+        const indicator = document.getElementById('typingIndicator');
+        indicator.innerText = data.is_typing ? `${data.username} is typing...` : '';
+    });
+
+    function appendMessage(el) {
+        const box = document.getElementById('messages');
+        box.appendChild(el);
+        box.scrollTop = box.scrollHeight;
+    }
+
+    document.getElementById('messageInput').addEventListener("keypress", (e) => {
+        if (e.key === "Enter") sendMessage();
+    });
+</script>
+
+</body>
+</html>
