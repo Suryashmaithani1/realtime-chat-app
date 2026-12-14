@@ -5,7 +5,7 @@ import pymysql.cursors
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'mysecretkey'
-socketio = SocketIO(app, cors_allowed_origins="*")
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 users = {}
 
@@ -61,9 +61,11 @@ def handle_join(data):
     users[request.sid] = {'username': username, 'room': room}
     join_room(room)
     
-    # Purani chat history sirf is user ko bhejo
-    history = get_chat_history(room)
-    emit('load_history', history, to=request.sid)
+    try:
+        history = get_chat_history(room)
+        emit('load_history', history, to=request.sid)
+    except Exception as e:
+        print("History DB Error:", e)
     
     emit('system_message', {'text': f"{username} joined #{room}"}, to=room)
     emit('update_users', get_room_users(room), to=room)
@@ -71,20 +73,31 @@ def handle_join(data):
 @socketio.on('send_message')
 def handle_message(data):
     user = users.get(request.sid)
-    if user:
-        save_message(user['room'], user['username'], data['text'])
-        emit('receive_message', {
-            'username': user['username'],
-            'text': data['text']
-        }, to=user['room'])
+    username = user['username'] if user else data.get('username', 'Anonymous')
+    room = user['room'] if user else data.get('room', 'general')
+    
+    # Agar reconnect ke baad user room mein nahi tha toh wapas join kara do
+    if not user:
+        users[request.sid] = {'username': username, 'room': room}
+        join_room(room)
+    
+    try:
+        save_message(room, username, data['text'])
+    except Exception as e:
+        print("Save DB Error:", e)
+        
+    emit('receive_message', {
+        'username': username,
+        'text': data['text']
+    }, to=room)
 
 @socketio.on('typing')
-def handle_typing(is_typing):
+def handle_typing(data):
     user = users.get(request.sid)
     if user:
         emit('user_typing', {
             'username': user['username'],
-            'is_typing': is_typing
+            'is_typing': data if isinstance(data, bool) else data.get('is_typing', False)
         }, to=user['room'], include_self=False)
 
 @socketio.on('disconnect')
